@@ -2,6 +2,7 @@ import { HttpClient } from './httpClient'
 import { AuthProvider, AuthProviderType, AuthProviderFactory } from './auth'
 import * as fs from 'fs'
 import * as path from 'path'
+import { pipeline } from 'stream/promises'
 import { logger } from './logger'
 
 const RELEASES_URL = 'https://releases.1c.ru'
@@ -91,11 +92,7 @@ export class Client {
 
     const destination = fs.createWriteStream(fullFileName, { flags: 'wx' })
 
-    await new Promise((resolve, reject) => {
-      streamResponse.data.pipe(destination)
-      streamResponse.data.on('error', reject)
-      destination.on('finish', () => resolve(undefined))
-    })
+    await pipeline(streamResponse.data, destination)
 
     logger.info('Downloaded')
     return fullFileName

@@ -8,8 +8,8 @@ import { Client } from './downloader'
 import * as parser from './parse'
 import * as filter from './filter'
 import process from 'process'
-import path from 'path'
 import * as io from '@actions/io'
+import { createTempDirectory, removeTempDirectory } from '../temp'
 import { unpackFiles } from '../unpacker'
 import { logger } from './logger'
 
@@ -132,19 +132,22 @@ export async function downloadRelease(
   unpack = false,
   downloadTimeout?: number
 ): Promise<void> {
-  const downloadDestination = unpack
-    ? path.resolve('tmp', '__downloads__')
-    : destination
+  await io.mkdirP(destination)
+  const archiveDirectory = unpack ? await createTempDirectory() : undefined
+  try {
+    const oneGet = new OneGet(archiveDirectory ?? destination, {
+      downloadTimeout
+    })
+    await oneGet.auth()
+    const version = await oneGet.versionInfo(release.project, release.version)
+    const artifacts = await oneGet.download(version, release)
 
-  io.mkdirP(downloadDestination)
-  io.mkdirP(destination)
-
-  const oneGet = new OneGet(downloadDestination, { downloadTimeout })
-  await oneGet.auth()
-  const version = await oneGet.versionInfo(release.project, release.version)
-  const artifacts = await oneGet.download(version, release)
-
-  if (unpack) {
-    await unpackFiles(artifacts, destination)
+    if (unpack) {
+      await unpackFiles(artifacts, destination)
+    }
+  } finally {
+    if (archiveDirectory) {
+      await removeTempDirectory(archiveDirectory)
+    }
   }
 }

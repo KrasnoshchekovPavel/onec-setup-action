@@ -61082,6 +61082,7 @@ const tools = __importStar(__nccwpck_require__(31958));
 const cacheManager_1 = __nccwpck_require__(37081);
 const pathManager_1 = __nccwpck_require__(20144);
 const logger_1 = __nccwpck_require__(41666);
+const temp_1 = __nccwpck_require__(35246);
 async function run() {
     const type = core.getInput('type');
     const edt_version = core.getInput('edt_version');
@@ -61108,8 +61109,6 @@ async function run() {
     }
     const cacheManager = new cacheManager_1.CacheManager();
     const pathManager = new pathManager_1.PathManager();
-    let installerRestoredKey;
-    let installerRestored = false;
     let installationRestoredKey;
     let installationRestored = false;
     if (useCache) {
@@ -61120,26 +61119,34 @@ async function run() {
         await pathManager.addExecutablesToPath(installer.cache_[0], installer.getRunFileNames());
         return;
     }
-    if (useCacheDistr) {
-        installerRestoredKey = await cacheManager.restoreInstaller(installer.computeInstallerKey(), [installer.getInstallersPath()]);
-        installerRestored = installerRestoredKey !== undefined;
-    }
-    if (!installerRestored) {
-        await installer.download();
-        logger_1.logger.info('Installer downloaded');
-        if (useCacheDistr) {
-            await cacheManager.saveInstaller(installer.computeInstallerKey(), [
-                installer.getInstallersPath()
-            ]);
-            logger_1.logger.info('Installer cached');
-        }
-    }
-    await installer.install();
+    await installFromDistribution(installer, cacheManager, useCacheDistr);
     logger_1.logger.info('Installing success');
     await pathManager.addExecutablesToPath(installer.cache_[0], installer.getRunFileNames());
     logger_1.logger.info('Env variable `PATH` updated');
     if (useCache) {
         await cacheManager.saveInstalled(installer.computeInstalledKey(), installer.cache_);
+    }
+}
+async function installFromDistribution(installer, cacheManager, useCacheDistr) {
+    const cachePath = useCacheDistr ? installer.getInstallersPath() : undefined;
+    const directory = await (0, temp_1.createTempDirectory)(cachePath);
+    try {
+        const cacheKey = directory === cachePath ? installer.computeInstallerKey() : undefined;
+        const restoredKey = cacheKey
+            ? await cacheManager.restoreInstaller(cacheKey, [directory])
+            : undefined;
+        if (restoredKey === undefined) {
+            await installer.download(directory);
+            logger_1.logger.info('Installer downloaded');
+            if (cacheKey) {
+                await cacheManager.saveInstaller(cacheKey, [directory]);
+                logger_1.logger.info('Installer cached');
+            }
+        }
+        await installer.install(directory);
+    }
+    finally {
+        await (0, temp_1.removeTempDirectory)(directory);
     }
 }
 
@@ -61385,6 +61392,7 @@ const httpClient_1 = __nccwpck_require__(12629);
 const auth_1 = __nccwpck_require__(51555);
 const fs = __importStar(__nccwpck_require__(79896));
 const path = __importStar(__nccwpck_require__(16928));
+const promises_1 = __nccwpck_require__(49786);
 const logger_1 = __nccwpck_require__(41666);
 const RELEASES_URL = 'https://releases.1c.ru';
 const PROJECTS_URL = '/project/';
@@ -61450,11 +61458,7 @@ class Client {
             /* empty */
         }
         const destination = fs.createWriteStream(fullFileName, { flags: 'wx' });
-        await new Promise((resolve, reject) => {
-            streamResponse.data.pipe(destination);
-            streamResponse.data.on('error', reject);
-            destination.on('finish', () => resolve(undefined));
-        });
+        await (0, promises_1.pipeline)(streamResponse.data, destination);
         logger_1.logger.info('Downloaded');
         return fullFileName;
     }
@@ -61723,8 +61727,8 @@ const downloader_1 = __nccwpck_require__(73101);
 const parser = __importStar(__nccwpck_require__(9407));
 const filter = __importStar(__nccwpck_require__(52260));
 const process_1 = __importDefault(__nccwpck_require__(932));
-const path_1 = __importDefault(__nccwpck_require__(16928));
 const io = __importStar(__nccwpck_require__(60378));
+const temp_1 = __nccwpck_require__(35246);
 const unpacker_1 = __nccwpck_require__(56033);
 const logger_1 = __nccwpck_require__(41666);
 class OneGet {
@@ -61809,17 +61813,23 @@ class OneGet {
 }
 exports["default"] = OneGet;
 async function downloadRelease(release, destination, unpack = false, downloadTimeout) {
-    const downloadDestination = unpack
-        ? path_1.default.resolve('tmp', '__downloads__')
-        : destination;
-    io.mkdirP(downloadDestination);
-    io.mkdirP(destination);
-    const oneGet = new OneGet(downloadDestination, { downloadTimeout });
-    await oneGet.auth();
-    const version = await oneGet.versionInfo(release.project, release.version);
-    const artifacts = await oneGet.download(version, release);
-    if (unpack) {
-        await (0, unpacker_1.unpackFiles)(artifacts, destination);
+    await io.mkdirP(destination);
+    const archiveDirectory = unpack ? await (0, temp_1.createTempDirectory)() : undefined;
+    try {
+        const oneGet = new OneGet(archiveDirectory ?? destination, {
+            downloadTimeout
+        });
+        await oneGet.auth();
+        const version = await oneGet.versionInfo(release.project, release.version);
+        const artifacts = await oneGet.download(version, release);
+        if (unpack) {
+            await (0, unpacker_1.unpackFiles)(artifacts, destination);
+        }
+    }
+    finally {
+        if (archiveDirectory) {
+            await (0, temp_1.removeTempDirectory)(archiveDirectory);
+        }
     }
 }
 
@@ -61986,6 +61996,45 @@ function getPlatformType() {
 
 /***/ }),
 
+/***/ 35246:
+/***/ ((__unused_webpack_module, exports, __nccwpck_require__) => {
+
+"use strict";
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.createTempDirectory = createTempDirectory;
+exports.removeTempDirectory = removeTempDirectory;
+const promises_1 = __nccwpck_require__(91943);
+const os_1 = __nccwpck_require__(70857);
+const path_1 = __nccwpck_require__(16928);
+const logger_1 = __nccwpck_require__(41666);
+async function createTempDirectory(cachePath) {
+    // The cache version depends on the path. Only claim it if we created it.
+    if (cachePath) {
+        try {
+            await (0, promises_1.mkdir)(cachePath, { mode: 0o700 });
+            return cachePath;
+        }
+        catch (error) {
+            if (error.code !== 'EEXIST')
+                throw error;
+            logger_1.logger.warning(`Directory ${cachePath} is in use. Skipping installer cache.`);
+        }
+    }
+    return (0, promises_1.mkdtemp)((0, path_1.join)(process.env.RUNNER_TEMP || (0, os_1.tmpdir)(), 'onec-setup-'));
+}
+async function removeTempDirectory(directory) {
+    try {
+        await (0, promises_1.rm)(directory, { recursive: true, force: true, maxRetries: 3 });
+    }
+    catch (error) {
+        logger_1.logger.warning(`Failed to remove temporary directory ${directory}: ${error}`);
+    }
+}
+
+
+/***/ }),
+
 /***/ 37081:
 /***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
 
@@ -62142,6 +62191,8 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.EDT = void 0;
 const onecTool_1 = __nccwpck_require__(90499);
+const promises_1 = __nccwpck_require__(91943);
+const path_1 = __nccwpck_require__(16928);
 const core = __importStar(__nccwpck_require__(16966));
 const logger_1 = __nccwpck_require__(41666);
 const exec_1 = __nccwpck_require__(92851);
@@ -62161,35 +62212,23 @@ class EDT extends onecTool_1.OnecTool {
         this.cache_ = this.getCacheDirs();
         this.downloadTimeout = downloadTimeout;
     }
-    async download() {
+    async download(directory = this.getInstallersPath()) {
         const onegetPlatform = this.getPlatformType();
         await (0, onegetjs_1.downloadRelease)({
             project: 'DevelopmentTools10',
             version: this.version,
             osName: onegetPlatform,
             offline: true
-        }, `/tmp/${this.INSTALLER_CACHE_PRIMARY_KEY}`, true, this.downloadTimeout);
+        }, directory, true, this.downloadTimeout);
     }
-    async install() {
-        let installerPattern;
+    async install(directory = this.getInstallersPath()) {
         if (this.isWindows()) {
-            installerPattern = '1ce-installer-cli.exe';
+            await this.extractWindowsInstaller(directory);
         }
-        else {
-            installerPattern = '1ce-installer-cli';
-        }
-        if (this.isWindows()) {
-            const pattern = `/tmp/${this.INSTALLER_CACHE_PRIMARY_KEY}/**/1c_edt_distr_offline*.zip`;
-            logger_1.logger.info(pattern);
-            const file = await (0, fileLocator_1.findFirstFile)(pattern);
-            if (file) {
-                await tc.extractZip(file);
-            }
-        }
-        const patterns = [
-            `/tmp/${this.INSTALLER_CACHE_PRIMARY_KEY}/**/${installerPattern}`
-        ];
-        const files = await (0, fileLocator_1.findFiles)(patterns.join('\n'));
+        const installerPattern = this.isWindows()
+            ? '1ce-installer-cli.exe'
+            : '1ce-installer-cli';
+        const files = await (0, fileLocator_1.findFiles)(`${directory}/**/${installerPattern}`);
         logger_1.logger.info(`finded ${files}`);
         const install_arg = [
             'install',
@@ -62205,6 +62244,18 @@ class EDT extends onecTool_1.OnecTool {
         }
         else {
             core.setFailed(`Unrecognized os${this.platform}`);
+        }
+    }
+    async extractWindowsInstaller(directory) {
+        const archive = await (0, fileLocator_1.findFirstFile)(`${directory}/**/1c_edt_distr_offline*.zip`);
+        if (!archive)
+            return;
+        await tc.extractZip(archive, (0, path_1.join)(directory, 'edt'));
+        try {
+            await (0, promises_1.unlink)(archive);
+        }
+        catch (error) {
+            logger_1.logger.warning(`Failed to remove extracted archive ${archive}: ${error}`);
         }
     }
     getCacheDirs() {
@@ -62273,12 +62324,14 @@ __exportStar(__nccwpck_require__(20144), exports);
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.OnecTool = void 0;
+const os_1 = __nccwpck_require__(70857);
+const path_1 = __nccwpck_require__(16928);
 const platform_1 = __nccwpck_require__(69579);
 class OnecTool {
     CACHE_KEY_PREFIX = 'setup';
     INSTALLER_CACHE_PRIMARY_KEY = 'installer';
     getInstallersPath() {
-        return `/tmp/${this.INSTALLER_CACHE_PRIMARY_KEY}`;
+        return (0, path_1.join)((0, os_1.tmpdir)(), this.INSTALLER_CACHE_PRIMARY_KEY);
     }
     computeInstalledKey() {
         return `${this.CACHE_KEY_PREFIX}--${this.INSTALLED_CACHE_PRIMARY_KEY}--${this.version}--${this.platform}`;
@@ -62432,7 +62485,7 @@ class Platform83 extends onecTool_1.OnecTool {
     useNewInstaller() {
         return (0, compare_versions_1.compareVersions)(this.version, '8.3.20') >= 0;
     }
-    async download() {
+    async download(directory = this.getInstallersPath()) {
         let platformType = this.getPlatformType();
         let installerType = 'full';
         if (platformType == 'linux' && !this.useNewInstaller()) {
@@ -62445,17 +62498,16 @@ class Platform83 extends onecTool_1.OnecTool {
             osName: platformType,
             architecture: 'x64',
             type: installerType
-        }, this.getInstallersPath(), true, this.downloadTimeout);
+        }, directory, true, this.downloadTimeout);
         logger_1.logger.info(`onec was downloaded`);
     }
-    async install() {
+    async install(directory = this.getInstallersPath()) {
         const installerPattern = this.isWindows()
             ? 'setup.exe'
             : this.useNewInstaller()
                 ? 'setup-full'
                 : '*.deb';
-        const path = this.getInstallersPath();
-        const files = await (0, fileLocator_1.findFiles)(`${path}/**/${installerPattern}*`);
+        const files = await (0, fileLocator_1.findFiles)(`${directory}/**/${installerPattern}*`);
         logger_1.logger.info(`found ${files}`);
         if (this.isLinux() && this.useNewInstaller()) {
             await (0, exec_1.exec)('sudo', [
@@ -62470,7 +62522,7 @@ class Platform83 extends onecTool_1.OnecTool {
         }
         else if (this.isLinux()) {
             for await (const mask of ['common', 'server', 'thin-client', 'client']) {
-                const files = await (0, fileLocator_1.findFiles)(`${path}/1c-enterprise83-${mask}_*.deb`);
+                const files = await (0, fileLocator_1.findFiles)(`${directory}/1c-enterprise83-${mask}_*.deb`);
                 if (files.length !== 0) {
                     await (0, exec_1.exec)('sudo', ['dpkg', '-i', '--force-all', `${files[0]}`]);
                 }
@@ -62779,6 +62831,14 @@ module.exports = require("fs");
 
 /***/ }),
 
+/***/ 91943:
+/***/ ((module) => {
+
+"use strict";
+module.exports = require("fs/promises");
+
+/***/ }),
+
 /***/ 58611:
 /***/ ((module) => {
 
@@ -62944,6 +63004,14 @@ module.exports = require("querystring");
 
 "use strict";
 module.exports = require("stream");
+
+/***/ }),
+
+/***/ 49786:
+/***/ ((module) => {
+
+"use strict";
+module.exports = require("stream/promises");
 
 /***/ }),
 

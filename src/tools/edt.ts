@@ -1,4 +1,6 @@
 import { OnecTool } from './onecTool'
+import { unlink } from 'fs/promises'
+import { join } from 'path'
 import * as core from '@actions/core'
 import { logger } from '../onegetjs/logger'
 import { exec } from '@actions/exec'
@@ -19,7 +21,7 @@ export class EDT extends OnecTool {
     this.cache_ = this.getCacheDirs()
     this.downloadTimeout = downloadTimeout
   }
-  async download(): Promise<void> {
+  async download(directory = this.getInstallersPath()): Promise<void> {
     const onegetPlatform = this.getPlatformType()
 
     await downloadRelease(
@@ -29,33 +31,21 @@ export class EDT extends OnecTool {
         osName: onegetPlatform,
         offline: true
       },
-      `/tmp/${this.INSTALLER_CACHE_PRIMARY_KEY}`,
+      directory,
       true,
       this.downloadTimeout
     )
   }
 
-  async install(): Promise<void> {
-    let installerPattern
-
+  async install(directory = this.getInstallersPath()): Promise<void> {
     if (this.isWindows()) {
-      installerPattern = '1ce-installer-cli.exe'
-    } else {
-      installerPattern = '1ce-installer-cli'
+      await this.extractWindowsInstaller(directory)
     }
 
-    if (this.isWindows()) {
-      const pattern = `/tmp/${this.INSTALLER_CACHE_PRIMARY_KEY}/**/1c_edt_distr_offline*.zip`
-      logger.info(pattern)
-      const file = await findFirstFile(pattern)
-      if (file) {
-        await tc.extractZip(file)
-      }
-    }
-    const patterns = [
-      `/tmp/${this.INSTALLER_CACHE_PRIMARY_KEY}/**/${installerPattern}`
-    ]
-    const files = await findFiles(patterns.join('\n'))
+    const installerPattern = this.isWindows()
+      ? '1ce-installer-cli.exe'
+      : '1ce-installer-cli'
+    const files = await findFiles(`${directory}/**/${installerPattern}`)
 
     logger.info(`finded ${files}`)
 
@@ -72,6 +62,20 @@ export class EDT extends OnecTool {
       await exec(files[0], install_arg)
     } else {
       core.setFailed(`Unrecognized os${this.platform}`)
+    }
+  }
+
+  private async extractWindowsInstaller(directory: string): Promise<void> {
+    const archive = await findFirstFile(
+      `${directory}/**/1c_edt_distr_offline*.zip`
+    )
+    if (!archive) return
+
+    await tc.extractZip(archive, join(directory, 'edt'))
+    try {
+      await unlink(archive)
+    } catch (error) {
+      logger.warning(`Failed to remove extracted archive ${archive}: ${error}`)
     }
   }
 

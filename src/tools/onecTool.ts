@@ -1,3 +1,5 @@
+import { tmpdir } from 'os'
+import { join } from 'path'
 import { isWindows, isLinux, isMac, getPlatformType } from '../platform'
 
 interface IOnecTools {
@@ -20,11 +22,11 @@ export abstract class OnecTool implements IOnecTools {
   abstract platform: string
   abstract getRunFileNames(): string[]
   abstract getCacheDirs(): string[]
-  abstract install(): Promise<void>
-  abstract download(): Promise<void>
+  abstract install(directory?: string): Promise<void>
+  abstract download(directory?: string): Promise<void>
 
   getInstallersPath(): string {
-    return `/tmp/${this.INSTALLER_CACHE_PRIMARY_KEY}`
+    return join(tmpdir(), this.INSTALLER_CACHE_PRIMARY_KEY)
   }
 
   computeInstalledKey(): string {

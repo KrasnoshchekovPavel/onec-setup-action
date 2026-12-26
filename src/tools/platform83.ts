@@ -25,7 +25,7 @@ export class Platform83 extends OnecTool {
     return compareVersions(this.version, '8.3.20') >= 0
   }
 
-  async download(): Promise<void> {
+  async download(directory = this.getInstallersPath()): Promise<void> {
     let platformType = this.getPlatformType()
 
     let installerType: DistributiveType = 'full'
@@ -43,7 +43,7 @@ export class Platform83 extends OnecTool {
         architecture: 'x64',
         type: installerType
       },
-      this.getInstallersPath(),
+      directory,
       true,
       this.downloadTimeout
     )
@@ -51,16 +51,14 @@ export class Platform83 extends OnecTool {
     logger.info(`onec was downloaded`)
   }
 
-  async install(): Promise<void> {
+  async install(directory = this.getInstallersPath()): Promise<void> {
     const installerPattern = this.isWindows()
       ? 'setup.exe'
       : this.useNewInstaller()
         ? 'setup-full'
         : '*.deb'
 
-    const path = this.getInstallersPath()
-
-    const files = await findFiles(`${path}/**/${installerPattern}*`)
+    const files = await findFiles(`${directory}/**/${installerPattern}*`)
     logger.info(`found ${files}`)
 
     if (this.isLinux() && this.useNewInstaller()) {
@@ -75,7 +73,9 @@ export class Platform83 extends OnecTool {
       ])
     } else if (this.isLinux()) {
       for await (const mask of ['common', 'server', 'thin-client', 'client']) {
-        const files = await findFiles(`${path}/1c-enterprise83-${mask}_*.deb`)
+        const files = await findFiles(
+          `${directory}/1c-enterprise83-${mask}_*.deb`
+        )
 
         if (files.length !== 0) {
           await exec('sudo', ['dpkg', '-i', '--force-all', `${files[0]}`])

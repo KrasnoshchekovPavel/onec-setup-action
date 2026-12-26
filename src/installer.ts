@@ -4,6 +4,7 @@ import * as tools from './tools'
 import { CacheManager } from './tools/cacheManager'
 import { PathManager } from './tools/pathManager'
 import { logger } from './onegetjs/logger'
+import { createTempDirectory, removeTempDirectory } from './temp'
 
 export async function run(): Promise<void> {
   const type = core.getInput('type')
@@ -41,8 +42,6 @@ export async function run(): Promise<void> {
   const cacheManager = new CacheManager()
   const pathManager = new PathManager()
 
-  let installerRestoredKey: string | undefined
-  let installerRestored = false
   let installationRestoredKey: string | undefined
   let installationRestored = false
 
@@ -62,26 +61,7 @@ export async function run(): Promise<void> {
     return
   }
 
-  if (useCacheDistr) {
-    installerRestoredKey = await cacheManager.restoreInstaller(
-      installer.computeInstallerKey(),
-      [installer.getInstallersPath()]
-    )
-    installerRestored = installerRestoredKey !== undefined
-  }
-
-  if (!installerRestored) {
-    await installer.download()
-    logger.info('Installer downloaded')
-    if (useCacheDistr) {
-      await cacheManager.saveInstaller(installer.computeInstallerKey(), [
-        installer.getInstallersPath()
-      ])
-      logger.info('Installer cached')
-    }
-  }
-
-  await installer.install()
+  await installFromDistribution(installer, cacheManager, useCacheDistr)
   logger.info('Installing success')
   await pathManager.addExecutablesToPath(
     installer.cache_[0],
@@ -94,5 +74,34 @@ export async function run(): Promise<void> {
       installer.computeInstalledKey(),
       installer.cache_
     )
+  }
+}
+
+async function installFromDistribution(
+  installer: tools.OnecTool,
+  cacheManager: CacheManager,
+  useCacheDistr: boolean
+): Promise<void> {
+  const cachePath = useCacheDistr ? installer.getInstallersPath() : undefined
+  const directory = await createTempDirectory(cachePath)
+  try {
+    const cacheKey =
+      directory === cachePath ? installer.computeInstallerKey() : undefined
+    const restoredKey = cacheKey
+      ? await cacheManager.restoreInstaller(cacheKey, [directory])
+      : undefined
+
+    if (restoredKey === undefined) {
+      await installer.download(directory)
+      logger.info('Installer downloaded')
+      if (cacheKey) {
+        await cacheManager.saveInstaller(cacheKey, [directory])
+        logger.info('Installer cached')
+      }
+    }
+
+    await installer.install(directory)
+  } finally {
+    await removeTempDirectory(directory)
   }
 }
